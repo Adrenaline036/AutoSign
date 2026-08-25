@@ -13,6 +13,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import SecretStr
 
 import autosign.core.browser_sessions as browser_sessions_module
+import autosign.plugin_sdk as plugin_sdk
 from autosign.core.browser_sessions import (
     BROWSER_STATE_SECRET,
     PASSWORD_FORM_GUARD_SCRIPT,
@@ -27,6 +28,7 @@ from autosign.core.browser_sessions import (
     BrowserStorageStateError,
     DeferredChromeBrowserSessionManager,
     PlaywrightAutomationClient,
+    PostFormTimeouts,
     normalize_storage_state,
     session_storage_restore_script,
     unpack_storage_state,
@@ -92,6 +94,32 @@ class FakeLocator:
         return "  page   body  "
 
 
+class SequencedLocator(FakeLocator):
+    def __init__(
+        self,
+        *,
+        counts: list[int],
+        visibility: list[bool],
+    ) -> None:
+        super().__init__()
+        self.counts = list(counts)
+        self.visibility = list(visibility)
+        self.count_calls = 0
+        self.visibility_calls = 0
+
+    async def count(self) -> int:
+        self.count_calls += 1
+        if self.counts:
+            return self.counts.pop(0)
+        return 0
+
+    async def is_visible(self, **_kwargs) -> bool:
+        self.visibility_calls += 1
+        if self.visibility:
+            return self.visibility.pop(0)
+        return False
+
+
 class FakePage:
     def __init__(self, *, title: str = "Fake Login") -> None:
         self.url = "about:blank"
@@ -151,6 +179,21 @@ class FakePage:
         self.closed = True
         for callback in self.event_handlers.get("close", []):
             callback()
+
+
+class PostEnvelopePage(FakePage):
+    def __init__(self, envelope: dict) -> None:
+        super().__init__()
+        self.envelope = envelope
+        self.post_script = ""
+        self.post_arg: dict | None = None
+
+    async def evaluate(self, script: str, arg=None):
+        if isinstance(arg, dict) and {"url", "data"} <= arg.keys():
+            self.post_script = script
+            self.post_arg = arg
+            return self.envelope
+        return await super().evaluate(script, arg)
 
 
 class FakeCdpSession:
@@ -219,8 +262,15 @@ class FakeContext:
             "origins": origins,
         }
 
-    async def cookies(self) -> list[dict[str, str]]:
-        return [{"name": "forum_auth", "value": "not-printed"}]
+    async def cookies(self) -> list[dict[str, object]]:
+        return [
+            {
+                "name": "forum_auth",
+                "value": "not-printed",
+                "domain": "example.test",
+                "expires": 4_102_444_800,
+            }
+        ]
 
     async def close(self) -> None:
         self.closed = True
@@ -273,10 +323,191 @@ async def test_automation_client_translates_only_playwright_body_timeouts() -> N
         await client.body_text()
 
     assert isinstance(exc_info.value.__cause__, PlaywrightTimeoutError)
+    assert "replaced" not in str(exc_info.value).lower()
+    assert exc_info.value.stage == "body_text"
+    assert exc_info.value.timeout_ms == 5_000
 
     page.fake_locator.inner_text_error = RuntimeError("unrelated read failure")
     with pytest.raises(RuntimeError, match="unrelated read failure"):
         await client.body_text()
+
+
+@pytest.mark.asyncio
+async def test_automation_client_does_not_swallow_non_timeout_load_errors() -> None:
+    page = FakePage()
+
+    async def target_closed(*_args, **_kwargs) -> None:
+        raise RuntimeError("browser target closed during domcontentloaded")
+
+    page.wait_for_load_state = target_closed  # type: ignore[method-assign]
+    client = PlaywrightAutomationClient(page)
+
+    with pytest.raises(RuntimeError, match="browser target closed"):
+        await client.goto("https://bbs.acgrip.com/dsu_paulsign-sign.html")
+
+
+@pytest.mark.asyncio
+async def test_post_form_uses_bounded_phase_envelope_for_complete_body() -> None:
+    timeouts = PostFormTimeouts()
+    assert 0 < timeouts.inner_ms / 1000 < timeouts.outer_seconds
+    page = PostEnvelopePage(
+        {
+            "phase": "body_received",
+            "status": 200,
+            "url": "https://bbs.acgrip.com/plugin.php?token=test-only-secret",
+            "text": "签到成功",
+            "timings_ms": {"headers": 120, "body": 15},
+        }
+    )
+    client = PlaywrightAutomationClient(page, post_form_timeouts=timeouts)
+
+    response = await client.post_form(
+        "https://bbs.acgrip.com/plugin.php",
+        {"formhash": "test-only-formhash"},
+    )
+
+    assert "AbortController" in page.post_script
+    assert page.post_arg is not None
+    assert page.post_arg["timeout_ms"] == timeouts.inner_ms
+    assert response.status == 200
+    assert response.url == "https://bbs.acgrip.com/plugin.php"
+    assert response.text == "签到成功"
+
+
+@pytest.mark.asyncio
+async def test_post_form_outer_deadline_is_later_than_inner_abort() -> None:
+    post_error = getattr(plugin_sdk, "BrowserPostError", None)
+    submission_state = getattr(plugin_sdk, "SubmissionState", None)
+    assert post_error is not None, "BrowserPostError is required"
+    assert submission_state is not None, "SubmissionState is required"
+    timeouts = PostFormTimeouts(inner_ms=5, outer_seconds=0.02)
+    page = PostEnvelopePage({})
+
+    async def hang_after_evaluate_started(_script: str, _arg=None):
+        await asyncio.sleep(1)
+
+    page.evaluate = hang_after_evaluate_started  # type: ignore[method-assign]
+    client = PlaywrightAutomationClient(page, post_form_timeouts=timeouts)
+
+    with pytest.raises(post_error) as exc_info:
+        await client.post_form(
+            "https://bbs.acgrip.com/plugin.php",
+            {"formhash": "test-only-formhash"},
+        )
+
+    assert exc_info.value.phase == "unknown"
+    assert exc_info.value.submission_state is submission_state.MAYBE_SENT
+    assert exc_info.value.retryable is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["sent", "headers_received", "aborted"])
+async def test_incomplete_post_form_phase_is_typed_as_maybe_sent(phase: str) -> None:
+    post_error = getattr(plugin_sdk, "BrowserPostError", None)
+    submission_state = getattr(plugin_sdk, "SubmissionState", None)
+    assert post_error is not None, "BrowserPostError is required"
+    assert submission_state is not None, "SubmissionState is required"
+    page = PostEnvelopePage(
+        {
+            "phase": phase,
+            "status": None,
+            "url": "https://bbs.acgrip.com/plugin.php?token=test-only-secret",
+            "text": None,
+            "timings_ms": {"sent": 1, "aborted": 30_000},
+        }
+    )
+    client = PlaywrightAutomationClient(page)
+
+    with pytest.raises(post_error) as exc_info:
+        await client.post_form(
+            "https://bbs.acgrip.com/plugin.php",
+            {"formhash": "test-only-formhash"},
+        )
+
+    assert exc_info.value.phase == phase
+    assert exc_info.value.submission_state is submission_state.MAYBE_SENT
+    assert exc_info.value.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_invalid_completed_post_form_envelope_is_typed_as_maybe_sent() -> None:
+    post_error = getattr(plugin_sdk, "BrowserPostError", None)
+    submission_state = getattr(plugin_sdk, "SubmissionState", None)
+    assert post_error is not None, "BrowserPostError is required"
+    assert submission_state is not None, "SubmissionState is required"
+    page = PostEnvelopePage(
+        {
+            "phase": "body_received",
+            "status": None,
+            "url": "https://bbs.acgrip.com/plugin.php?token=test-only-secret",
+            "text": None,
+            "timings_ms": {"headers": 120, "body": 15},
+        }
+    )
+    client = PlaywrightAutomationClient(page)
+
+    with pytest.raises(post_error) as exc_info:
+        await client.post_form(
+            "https://bbs.acgrip.com/plugin.php",
+            {"formhash": "test-only-formhash"},
+        )
+
+    assert exc_info.value.phase == "body_received"
+    assert exc_info.value.submission_state is submission_state.MAYBE_SENT
+    assert exc_info.value.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_not_started_post_form_phase_is_retryable_without_submission() -> None:
+    post_error = getattr(plugin_sdk, "BrowserPostError", None)
+    submission_state = getattr(plugin_sdk, "SubmissionState", None)
+    assert post_error is not None, "BrowserPostError is required"
+    assert submission_state is not None, "SubmissionState is required"
+    page = PostEnvelopePage(
+        {
+            "phase": "not_started",
+            "status": None,
+            "url": None,
+            "text": None,
+            "timings_ms": {},
+        }
+    )
+    client = PlaywrightAutomationClient(page)
+
+    with pytest.raises(post_error) as exc_info:
+        await client.post_form(
+            "https://bbs.acgrip.com/plugin.php",
+            {"formhash": "test-only-formhash"},
+        )
+
+    assert exc_info.value.phase == "not_started"
+    assert exc_info.value.submission_state is submission_state.NOT_STARTED
+    assert exc_info.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_post_form_without_returned_phase_envelope_is_maybe_sent() -> None:
+    post_error = getattr(plugin_sdk, "BrowserPostError", None)
+    submission_state = getattr(plugin_sdk, "SubmissionState", None)
+    assert post_error is not None, "BrowserPostError is required"
+    assert submission_state is not None, "SubmissionState is required"
+    page = PostEnvelopePage({})
+
+    async def lose_target(_script: str, _arg=None):
+        raise PlaywrightTimeoutError("page.evaluate did not return a phase envelope")
+
+    page.evaluate = lose_target  # type: ignore[method-assign]
+    client = PlaywrightAutomationClient(page)
+
+    with pytest.raises(post_error) as exc_info:
+        await client.post_form(
+            "https://bbs.acgrip.com/plugin.php",
+            {"formhash": "test-only-formhash"},
+        )
+
+    assert exc_info.value.phase == "unknown"
+    assert exc_info.value.submission_state is submission_state.MAYBE_SENT
+    assert exc_info.value.retryable is False
 
 
 @pytest.mark.asyncio
@@ -688,6 +919,26 @@ async def test_deferred_chrome_attaches_only_when_checked_and_reloads_once(
     assert await manager.login_is_complete(info.id, selectors=("#signed-in",)) is True
     assert len(playwright.chromium.connect_calls) == 1
     assert context.page.reload_calls == 1
+    await manager.close(info.id, save_state=False)
+
+
+@pytest.mark.asyncio
+async def test_deferred_login_requires_two_consecutive_visible_signals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager, info, _process, _launch_calls = await _start_native_session(
+        tmp_path, monkeypatch
+    )
+    context = FakeContext()
+    context.page.url = "https://bbs.acgrip.com/account"
+    locator = SequencedLocator(counts=[1, 1], visibility=[True, False])
+    context.page.fake_locator = locator
+    browser = FakeBrowser()
+    browser.contexts = [context]
+    manager._playwright = FakeDeferredPlaywright(browser)  # type: ignore[assignment]
+
+    assert await manager.login_is_complete(info.id, selectors=("#signed-in",)) is False
     await manager.close(info.id, save_state=False)
 
 
@@ -1111,6 +1362,106 @@ async def test_browser_manager_lifecycle_and_input() -> None:
     assert fake_browser.contexts[0].closed is True
     with pytest.raises(BrowserSessionNotFoundError):
         await manager.get_info(info.id)
+
+
+@pytest.mark.asyncio
+async def test_browser_login_rejects_hidden_or_unstable_selector() -> None:
+    manager = BrowserSessionManager()
+    fake_browser = FakeBrowser()
+    manager._browser = fake_browser
+    info = await manager.start(
+        account_id="account-login-stability",
+        login_url="https://bbs.acgrip.com/member.php?action=login",
+    )
+    locator = SequencedLocator(counts=[1, 1], visibility=[True, False])
+    fake_browser.contexts[0].page.fake_locator = locator
+
+    assert await manager.login_is_complete(info.id, selectors=("#um",)) is False
+    await manager.close(info.id, save_state=False)
+
+
+@pytest.mark.asyncio
+async def test_browser_login_accepts_two_consecutive_visible_signals() -> None:
+    manager = BrowserSessionManager()
+    fake_browser = FakeBrowser()
+    manager._browser = fake_browser
+    info = await manager.start(
+        account_id="account-login-stable",
+        login_url="https://bbs.acgrip.com/member.php?action=login",
+    )
+    locator = SequencedLocator(counts=[1, 1], visibility=[True, True])
+    fake_browser.contexts[0].page.fake_locator = locator
+
+    assert await manager.login_is_complete(info.id, selectors=("#um",)) is True
+    await manager.close(info.id, save_state=False)
+
+
+@pytest.mark.asyncio
+async def test_browser_login_rejects_auth_cookie_from_another_site() -> None:
+    manager = BrowserSessionManager()
+    fake_browser = FakeBrowser()
+    manager._browser = fake_browser
+    info = await manager.start(
+        account_id="account-cookie-scope",
+        login_url="https://bbs.acgrip.com/member.php?action=login",
+    )
+    context = fake_browser.contexts[0]
+
+    async def foreign_cookies() -> list[dict[str, object]]:
+        return [
+            {
+                "name": "forum_auth",
+                "value": "test-only-value",
+                "domain": "unrelated.test",
+                "expires": 4_102_444_800,
+            }
+        ]
+
+    context.cookies = foreign_cookies  # type: ignore[method-assign]
+
+    assert (
+        await manager.login_is_complete(
+            info.id,
+            selectors=(),
+            cookie_name_suffixes=("_auth",),
+        )
+        is False
+    )
+    await manager.close(info.id, save_state=False)
+
+
+@pytest.mark.asyncio
+async def test_browser_login_accepts_same_site_unexpired_cookie() -> None:
+    manager = BrowserSessionManager()
+    fake_browser = FakeBrowser()
+    manager._browser = fake_browser
+    info = await manager.start(
+        account_id="account-cookie-stable",
+        login_url="https://bbs.acgrip.com/member.php?action=login",
+    )
+    context = fake_browser.contexts[0]
+
+    async def same_site_cookies() -> list[dict[str, object]]:
+        return [
+            {
+                "name": "forum_auth",
+                "value": "test-only-value",
+                "domain": ".bbs.acgrip.com",
+                "expires": 4_102_444_800,
+            }
+        ]
+
+    context.cookies = same_site_cookies  # type: ignore[method-assign]
+
+    assert (
+        await manager.login_is_complete(
+            info.id,
+            selectors=(),
+            cookie_name_suffixes=("_auth",),
+        )
+        is True
+    )
+    await manager.close(info.id, save_state=False)
 
 
 @pytest.mark.asyncio

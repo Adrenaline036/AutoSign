@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
@@ -36,6 +37,24 @@ NAPCAT = "napcat"
 CHANNEL_TYPES = {UPTIME_KUMA, NAPCAT}
 LEGACY_MIGRATION_KEY = "notification_channels_legacy_v1_complete"
 LEGACY_MIGRATION_COMPLETE = "complete"
+RESULT_STATUS_TEXT = {
+    SignStatus.SUCCESS: "签到成功",
+    SignStatus.ALREADY_SIGNED: "今日已签到",
+    SignStatus.FAILED: "签到失败",
+    SignStatus.INTERACTION_REQUIRED: "需要重新登录",
+    SignStatus.UNCERTAIN: "结果不确定",
+}
+UNCERTAIN_UPTIME_MESSAGE = "uncertain: 结果不确定，未重试"
+
+
+def _safe_notification_text(value: str, *, limit: int = 500) -> str:
+    redacted = re.sub(
+        r"(?i)\b(formhash|token|authorization|cookie|password)\s*[=:]\s*[^\s&;]+",
+        r"\1=[redacted]",
+        value,
+    )
+    redacted = re.sub(r"(?i)(https?://[^\s?#]+)[?#][^\s]+", r"\1", redacted)
+    return redacted[:limit]
 
 
 class NotificationChannelNotFoundError(LookupError):
@@ -230,12 +249,7 @@ class NotificationChannelService:
         result: SignResult,
     ) -> list[NotificationDelivery]:
         deliveries: list[NotificationDelivery] = []
-        status_text = {
-            SignStatus.SUCCESS: "签到成功",
-            SignStatus.ALREADY_SIGNED: "今日已签到",
-            SignStatus.FAILED: "签到失败",
-            SignStatus.INTERACTION_REQUIRED: "需要重新登录",
-        }[result.status]
+        status_text = RESULT_STATUS_TEXT[result.status]
         executed_at = result.executed_at or datetime.now().astimezone()
         qq_lines = [
             "【AutoSign 每日签到】",
@@ -243,8 +257,26 @@ class NotificationChannelService:
             f"站点：{plugin_id}",
             f"结果：{status_text}",
             f"时间：{executed_at.astimezone().strftime('%Y-%m-%d %H:%M:%S')}",
-            f"详情：{result.message}",
+            f"详情：{_safe_notification_text(result.message)}",
         ]
+        attempt = result.details.get("attempt")
+        attempt_total = result.details.get("attempt_total")
+        if isinstance(attempt, int) and isinstance(attempt_total, int):
+            qq_lines.append(f"尝试：第 {attempt} 次 / 共 {attempt_total} 次")
+        previous_attempts = result.details.get("previous_attempts")
+        if isinstance(previous_attempts, list):
+            summaries: list[str] = []
+            for item in previous_attempts[:5]:
+                if not isinstance(item, dict):
+                    continue
+                error_type = item.get("error_type")
+                stage = item.get("stage")
+                if isinstance(error_type, str) and isinstance(stage, str):
+                    summaries.append(f"{error_type}@{stage}")
+                elif isinstance(error_type, str):
+                    summaries.append(error_type)
+            if summaries:
+                qq_lines.append(f"前序：{', '.join(summaries)}")
         if result.duration_ms is not None:
             qq_lines.append(f"耗时：{result.duration_ms} ms")
         for view in self.assigned_to_account(account_id):
@@ -256,7 +288,12 @@ class NotificationChannelService:
                         channel,
                         config,
                         status="up" if is_up else "down",
-                        message=f"{result.status.value}: {result.message}",
+                        message=(
+                            UNCERTAIN_UPTIME_MESSAGE
+                            if result.status is SignStatus.UNCERTAIN
+                            else f"{result.status.value}: "
+                            f"{_safe_notification_text(result.message)}"
+                        ),
                         ping_ms=result.duration_ms,
                     )
                 )

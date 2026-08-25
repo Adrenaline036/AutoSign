@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from playwright.async_api import (
@@ -28,12 +29,18 @@ from autosign.core.capacity import (
     BrowserCapacityLease,
     BrowserCapacitySnapshot,
 )
-from autosign.plugin_sdk import BrowserResponse, BrowserTransientReadError
+from autosign.plugin_sdk import (
+    BrowserPostError,
+    BrowserResponse,
+    BrowserTransientReadError,
+    SubmissionState,
+)
 
 BROWSER_STATE_SECRET = "browser_storage_state"
 SESSION_STORAGE_STATE_KEY = "_autosign_session_storage"
 VIEWPORT_WIDTH = 1280
 VIEWPORT_HEIGHT = 800
+LOGIN_STABILITY_INTERVAL_SECONDS = 0.05
 ALLOWED_KEYS = {
     "Enter",
     "Tab",
@@ -193,8 +200,108 @@ def session_storage_restore_script(session_storage: list[dict]) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
+class PostFormTimeouts:
+    inner_ms: int = 30_000
+    outer_seconds: float = 35
+
+    def __post_init__(self) -> None:
+        if self.inner_ms <= 0:
+            raise ValueError("The inner POST timeout must be positive.")
+        if self.outer_seconds <= self.inner_ms / 1000:
+            raise ValueError("The outer POST timeout must exceed the inner abort timeout.")
+
+
+def _safe_response_url(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+
+
+def _safe_timings(value: object) -> dict[str, int]:
+    if not isinstance(value, Mapping):
+        return {}
+    timings: dict[str, int] = {}
+    for key in ("sent", "headers", "body", "aborted", "total"):
+        raw = value.get(key)
+        if isinstance(raw, (int, float)) and raw >= 0:
+            timings[key] = round(raw)
+    return timings
+
+
+def _cookie_matches_page(
+    cookie: Mapping[str, object],
+    *,
+    host: str,
+    suffixes: tuple[str, ...],
+    now_timestamp: float,
+) -> bool:
+    name = cookie.get("name")
+    domain = cookie.get("domain")
+    if not isinstance(name, str) or not name.lower().endswith(suffixes):
+        return False
+    if not isinstance(domain, str) or not domain:
+        return False
+    normalized_domain = domain.lstrip(".").lower()
+    if host != normalized_domain and not host.endswith(f".{normalized_domain}"):
+        return False
+    expires = cookie.get("expires")
+    if isinstance(expires, (int, float)) and expires > 0 and expires <= now_timestamp:
+        return False
+    return True
+
+
+async def _stable_login_signals(
+    page: Page,
+    context: BrowserContext,
+    *,
+    selectors: tuple[str, ...],
+    cookie_name_suffixes: tuple[str, ...],
+) -> bool:
+    if not selectors and not cookie_name_suffixes:
+        return True
+    stable_signals: set[str] | None = None
+    stable_url: str | None = None
+    suffixes = tuple(suffix.lower() for suffix in cookie_name_suffixes)
+    for _observation in range(2):
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=1_000)
+        except PlaywrightTimeoutError:
+            return False
+        current_url = page.url
+        if stable_url is None:
+            stable_url = current_url
+        elif current_url != stable_url:
+            return False
+        signals: set[str] = set()
+        for selector in selectors:
+            locator = page.locator(selector)
+            if await locator.count() > 0 and await locator.first.is_visible():
+                signals.add(f"selector:{selector}")
+        if suffixes:
+            host = (urlsplit(current_url).hostname or "").lower()
+            now_timestamp = datetime.now(UTC).timestamp()
+            for cookie in await context.cookies():
+                if _cookie_matches_page(
+                    cookie,
+                    host=host,
+                    suffixes=suffixes,
+                    now_timestamp=now_timestamp,
+                ):
+                    signals.add(f"cookie:{str(cookie['name']).lower()}")
+        stable_signals = signals if stable_signals is None else stable_signals & signals
+        if not stable_signals:
+            return False
+        await asyncio.sleep(LOGIN_STABILITY_INTERVAL_SECONDS)
+    return bool(stable_signals)
+
+
+@dataclass(frozen=True, slots=True)
 class PlaywrightAutomationClient:
     page: Page
+    post_form_timeouts: PostFormTimeouts = field(default_factory=PostFormTimeouts)
 
     async def goto(self, url: str, *, referrer: str | None = None) -> int | None:
         options = {"wait_until": "commit", "timeout": 45_000}
@@ -203,20 +310,20 @@ class PlaywrightAutomationClient:
         response = await self.page.goto(url, **options)
         try:
             await self.page.wait_for_load_state("domcontentloaded", timeout=5_000)
-        except Exception:
+        except PlaywrightTimeoutError:
             pass
         return response.status if response is not None else None
 
     async def input_value(self, selector: str) -> str | None:
         try:
             return await self.page.locator(selector).first.input_value(timeout=3_000)
-        except Exception:
+        except PlaywrightTimeoutError:
             return None
 
     async def text_content(self, selector: str) -> str | None:
         try:
             text = await self.page.locator(selector).first.text_content(timeout=3_000)
-        except Exception:
+        except PlaywrightTimeoutError:
             return None
         return " ".join(text.split()) if text else None
 
@@ -225,7 +332,9 @@ class PlaywrightAutomationClient:
             text = await self.page.locator("body").inner_text(timeout=5_000)
         except PlaywrightTimeoutError as exc:
             raise BrowserTransientReadError(
-                "The page replaced its body before the text could be read."
+                "The page body was not readable before the 5000 ms deadline.",
+                stage="body_text",
+                timeout_ms=5_000,
             ) from exc
         return " ".join(text.split())
 
@@ -272,26 +381,115 @@ class PlaywrightAutomationClient:
         url: str,
         data: Mapping[str, str],
     ) -> BrowserResponse:
-        result = await self.page.evaluate(
-            """async ({url, data}) => {
-                const response = await fetch(url, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-                        "X-Requested-With": "XMLHttpRequest",
+        try:
+            async with asyncio.timeout(self.post_form_timeouts.outer_seconds):
+                result = await self.page.evaluate(
+                    """async ({url, data, timeout_ms: timeoutMs}) => {
+                        const startedAt = performance.now();
+                        const controller = new AbortController();
+                        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+                        let phase = "not_started";
+                        let headersAt = null;
+                        try {
+                            const body = new URLSearchParams(data).toString();
+                            phase = "sent";
+                            const response = await fetch(url, {
+                                method: "POST",
+                                credentials: "include",
+                                headers: {
+                                    "Content-Type":
+                                        "application/x-www-form-urlencoded;charset=UTF-8",
+                                    "X-Requested-With": "XMLHttpRequest",
+                                },
+                                body,
+                                signal: controller.signal,
+                            });
+                            headersAt = performance.now();
+                            phase = "headers_received";
+                            const text = await response.text();
+                            const bodyAt = performance.now();
+                            return {
+                                phase: "body_received",
+                                status: response.status,
+                                url: response.url,
+                                text,
+                                timings_ms: {
+                                    headers: headersAt - startedAt,
+                                    body: bodyAt - headersAt,
+                                    total: bodyAt - startedAt,
+                                },
+                            };
+                        } catch (error) {
+                            const stoppedAt = performance.now();
+                            return {
+                                phase: error?.name === "AbortError" ? "aborted" : phase,
+                                status: null,
+                                url: null,
+                                text: null,
+                                timings_ms: {
+                                    aborted: stoppedAt - startedAt,
+                                    total: stoppedAt - startedAt,
+                                },
+                            };
+                        } finally {
+                            clearTimeout(timeoutId);
+                        }
+                    }""",
+                    {
+                        "url": url,
+                        "data": dict(data),
+                        "timeout_ms": self.post_form_timeouts.inner_ms,
                     },
-                    body: new URLSearchParams(data).toString(),
-                });
-                return {
-                    status: response.status,
-                    url: response.url,
-                    text: await response.text(),
-                };
-            }""",
-            {"url": url, "data": dict(data)},
+                )
+        except Exception as exc:
+            raise BrowserPostError(
+                "The form submission did not return a phase envelope before the outer deadline.",
+                phase="unknown",
+                submission_state=SubmissionState.MAYBE_SENT,
+                retryable=False,
+            ) from exc
+        if not isinstance(result, Mapping):
+            raise BrowserPostError(
+                "The form submission returned an invalid phase envelope.",
+                phase="unknown",
+                submission_state=SubmissionState.MAYBE_SENT,
+                retryable=False,
+            )
+        phase = str(result.get("phase", "unknown"))
+        timings = _safe_timings(result.get("timings_ms"))
+        if phase == "body_received":
+            status = result.get("status")
+            text = result.get("text")
+            if not isinstance(status, int) or not isinstance(text, str):
+                raise BrowserPostError(
+                    "The completed form response envelope was invalid.",
+                    phase=phase,
+                    submission_state=SubmissionState.MAYBE_SENT,
+                    retryable=False,
+                    timings_ms=timings,
+                )
+            return BrowserResponse(
+                status=status,
+                url=_safe_response_url(result.get("url")),
+                text=text,
+                phase=phase,
+                timings_ms=timings,
+            )
+        if phase == "not_started":
+            raise BrowserPostError(
+                "The form submission failed before fetch started.",
+                phase=phase,
+                submission_state=SubmissionState.NOT_STARTED,
+                retryable=True,
+                timings_ms=timings,
+            )
+        raise BrowserPostError(
+            "The form submission may have been sent, but no complete response body was received.",
+            phase=phase,
+            submission_state=SubmissionState.MAYBE_SENT,
+            retryable=False,
+            timings_ms=timings,
         )
-        return BrowserResponse(**result)
 
     async def post_json(
         self,
@@ -308,7 +506,7 @@ class PlaywrightAutomationClient:
         )
         return BrowserResponse(
             status=response.status,
-            url=response.url,
+            url=_safe_response_url(response.url),
             text=await response.text(),
         )
 
@@ -671,25 +869,16 @@ class BrowserSessionManager:
         selectors: tuple[str, ...],
         cookie_name_suffixes: tuple[str, ...] = (),
     ) -> bool:
-        if not selectors and not cookie_name_suffixes:
-            return True
         session = await self._get(session_id)
         async with session.operation_lock:
             self._touch(session)
             try:
-                for selector in selectors:
-                    try:
-                        if await session.page.locator(selector).count() > 0:
-                            return True
-                    except Exception as exc:
-                        if self._is_target_closed_error(exc):
-                            raise
-                if cookie_name_suffixes:
-                    suffixes = tuple(suffix.lower() for suffix in cookie_name_suffixes)
-                    cookies = await session.context.cookies()
-                    if any(cookie["name"].lower().endswith(suffixes) for cookie in cookies):
-                        return True
-                return False
+                return await _stable_login_signals(
+                    session.page,
+                    session.context,
+                    selectors=selectors,
+                    cookie_name_suffixes=cookie_name_suffixes,
+                )
             except Exception as exc:
                 await self._translate_target_closed(session, exc)
                 raise
@@ -1222,18 +1411,12 @@ class DeferredChromeBrowserSessionManager(BrowserSessionManager):
             await self._attach_after_login(session)
             assert session.page is not None
             assert session.context is not None
-            for selector in selectors:
-                try:
-                    if await session.page.locator(selector).count() > 0:
-                        return True
-                except Exception:
-                    continue
-            if cookie_name_suffixes:
-                suffixes = tuple(suffix.lower() for suffix in cookie_name_suffixes)
-                cookies = await session.context.cookies()
-                if any(cookie["name"].lower().endswith(suffixes) for cookie in cookies):
-                    return True
-            return not selectors and not cookie_name_suffixes
+            return await _stable_login_signals(
+                session.page,
+                session.context,
+                selectors=selectors,
+                cookie_name_suffixes=cookie_name_suffixes,
+            )
 
     async def close(self, session_id: str, *, save_state: bool) -> str | None:
         async with self._manager_lock:

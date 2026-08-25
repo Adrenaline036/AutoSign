@@ -2,6 +2,7 @@ from autosign.plugin_sdk.contracts import (
     PLUGIN_API_VERSION,
     AutoSignPlugin,
     BrowserAutomation,
+    BrowserPostError,
     BrowserResponse,
     BrowserTransientReadError,
     PluginCapability,
@@ -12,11 +13,14 @@ from autosign.plugin_sdk.contracts import (
     SessionState,
     SignResult,
     SignStatus,
+    SubmissionState,
+    sign_result_may_retry,
 )
 
 __all__ = [
     "AutoSignPlugin",
     "BrowserAutomation",
+    "BrowserPostError",
     "BrowserResponse",
     "BrowserTransientReadError",
     "PLUGIN_API_VERSION",
@@ -28,4 +32,6 @@ __all__ = [
     "SessionState",
     "SignResult",
     "SignStatus",
+    "SubmissionState",
+    "sign_result_may_retry",
 ]

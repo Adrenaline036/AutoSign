@@ -238,6 +238,7 @@ def create_app(
         run_account,
         notify_final_result,
         poll_seconds=settings.scheduler_poll_seconds,
+        execution_annotator=executions.annotate,
     )
 
     @asynccontextmanager

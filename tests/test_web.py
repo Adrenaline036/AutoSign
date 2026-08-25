@@ -130,6 +130,8 @@ def test_health_and_plugin_execution(tmp_path: Path) -> None:
     assert 'api("/api/v1/executions?limit=6")' in history_script.text
     assert "loadExecutions: historyUi.load" in dashboard.text
     assert "historyUi.render()" in dashboard.text
+    assert 'uncertain: "结果不确定"' in history_script.text
+    assert ".badge.uncertain" in dashboard.text
     assert "openVikacgRecovery(account)" in accounts_script.text
     assert "openVikacgRecovery: vikacgRecovery.open" in dashboard.text
     assert accounts_script.status_code == 200

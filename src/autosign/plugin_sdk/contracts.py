@@ -32,10 +32,57 @@ class SignStatus(StrEnum):
     ALREADY_SIGNED = "already_signed"
     FAILED = "failed"
     INTERACTION_REQUIRED = "interaction_required"
+    UNCERTAIN = "uncertain"
+
+
+class SubmissionState(StrEnum):
+    UNSPECIFIED = "unspecified"
+    NOT_STARTED = "not_started"
+    MAYBE_SENT = "maybe_sent"
+    RESPONSE_RECEIVED = "response_received"
 
 
 class BrowserTransientReadError(RuntimeError):
     """A browser-owned document node changed before its text could be read."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str = "read",
+        timeout_ms: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.timeout_ms = timeout_ms
+
+
+class BrowserPostError(RuntimeError):
+    """A form POST failed with a known or conservatively classified send boundary."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        phase: str,
+        submission_state: SubmissionState,
+        retryable: bool,
+        timings_ms: Mapping[str, int] | None = None,
+    ) -> None:
+        if submission_state not in {
+            SubmissionState.NOT_STARTED,
+            SubmissionState.MAYBE_SENT,
+        }:
+            raise ValueError("BrowserPostError requires a pre/body-unknown send boundary.")
+        if retryable != (submission_state is SubmissionState.NOT_STARTED):
+            raise ValueError(
+                "BrowserPostError is retryable only when submission is known not to have started."
+            )
+        super().__init__(message)
+        self.phase = phase
+        self.submission_state = submission_state
+        self.retryable = retryable
+        self.timings_ms = dict(timings_ms or {})
 
 
 class PluginManifest(BaseModel):
@@ -68,6 +115,8 @@ class SignResult(BaseModel):
     account_id: str | None = None
     executed_at: datetime | None = None
     duration_ms: int | None = None
+    submission_state: SubmissionState = SubmissionState.UNSPECIFIED
+    retryable: bool = False
 
     @model_validator(mode="after")
     def require_verified_status_consistency(self) -> SignResult:
@@ -75,6 +124,46 @@ class SignResult(BaseModel):
         if self.verified is not expected:
             raise ValueError(
                 "verified must be true only for success or already-signed results"
+            )
+        allowed_states = {
+            SignStatus.SUCCESS: {
+                SubmissionState.UNSPECIFIED,
+                SubmissionState.RESPONSE_RECEIVED,
+            },
+            SignStatus.ALREADY_SIGNED: {
+                SubmissionState.UNSPECIFIED,
+                SubmissionState.NOT_STARTED,
+                SubmissionState.MAYBE_SENT,
+                SubmissionState.RESPONSE_RECEIVED,
+            },
+            SignStatus.FAILED: {
+                SubmissionState.UNSPECIFIED,
+                SubmissionState.NOT_STARTED,
+                SubmissionState.RESPONSE_RECEIVED,
+            },
+            SignStatus.INTERACTION_REQUIRED: {
+                SubmissionState.UNSPECIFIED,
+                SubmissionState.NOT_STARTED,
+                SubmissionState.RESPONSE_RECEIVED,
+            },
+            SignStatus.UNCERTAIN: {
+                SubmissionState.MAYBE_SENT,
+                SubmissionState.RESPONSE_RECEIVED,
+            },
+        }
+        if self.submission_state not in allowed_states[self.status]:
+            raise ValueError(
+                f"{self.status.value} cannot use submission state "
+                f"{self.submission_state.value}"
+            )
+        if self.retryable and not (
+            self.status is SignStatus.FAILED
+            and self.submission_state is SubmissionState.NOT_STARTED
+            and not self.verified
+        ):
+            raise ValueError(
+                "retryable is allowed only for an unverified failed result "
+                "whose submission has not started"
             )
         return self
 
@@ -96,6 +185,19 @@ class BrowserResponse:
     status: int
     url: str
     text: str
+    phase: str = "body_received"
+    timings_ms: dict[str, int] = field(default_factory=dict)
+
+
+def sign_result_may_retry(result: SignResult) -> bool:
+    """Return the sole automatic-retry decision for one plugin result."""
+
+    return (
+        result.status is SignStatus.FAILED
+        and result.submission_state is SubmissionState.NOT_STARTED
+        and result.retryable
+        and not result.verified
+    )
 
 
 class SecretAccessor(Protocol):

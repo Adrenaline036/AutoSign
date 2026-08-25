@@ -26,7 +26,7 @@ from autosign.core.services.notifications import (
     NotificationChannelService,
 )
 from autosign.core.services.vault import VaultService
-from autosign.plugin_sdk import SignResult, SignStatus
+from autosign.plugin_sdk import SignResult, SignStatus, SubmissionState
 from autosign.web.app import create_app
 
 
@@ -131,6 +131,79 @@ async def test_notification_service_maps_final_results_to_assigned_channels(
     assert "结果：今日已签到" in napcat.messages[0][1]
     assert "耗时：321 ms" in napcat.messages[0][1]
     assert "结果：需要重新登录" in napcat.messages[1][1]
+    database.dispose()
+
+
+@pytest.mark.asyncio
+async def test_notification_service_marks_uncertain_down_without_sensitive_values(
+    tmp_path: Path,
+) -> None:
+    uncertain = getattr(SignStatus, "UNCERTAIN", None)
+    assert uncertain is not None, "SignStatus.UNCERTAIN is required"
+    database = Database(f"sqlite:///{(tmp_path / 'uncertain-notifications.db').as_posix()}")
+    database.migrate()
+    account = AccountService(database).create(
+        plugin_id="acgrip",
+        label="ACGRip 测试",
+        enabled=True,
+        settings={},
+    )
+    uptime = FakeUptimeClient()
+    napcat = FakeNapCatClient()
+    service = NotificationChannelService(
+        database,
+        SecretCipher(SecretCipher.generate_key()),
+        uptime_client=uptime,
+        napcat_client=napcat,
+    )
+    kuma_channel = service.create(
+        name="Test Kuma",
+        channel_type="uptime_kuma",
+        config={"push_url": "https://kuma.example/api/push/test-only-token"},
+    )
+    napcat_channel = service.create(
+        name="Test QQ",
+        channel_type="napcat",
+        config={
+            "base_url": "http://napcat.example:3000",
+            "access_token": "test-only-token",
+            "target_type": "private",
+            "target_id": "123456789",
+        },
+    )
+    service.assign(account.id, [kuma_channel.id, napcat_channel.id])
+
+    await service.send_result(
+        account.id,
+        account_label=account.label,
+        plugin_id="acgrip",
+        result=SignResult(
+            status=uncertain,
+            message="结果不确定，未重试",
+            verified=False,
+            submission_state=SubmissionState.MAYBE_SENT,
+            details={
+                "attempt": 2,
+                "attempt_total": 2,
+                "previous_attempts": [
+                    {
+                        "attempt": 1,
+                        "status": "failed",
+                        "error_type": "BrowserTransientReadError",
+                        "stage": "readiness",
+                    }
+                ],
+            },
+        ),
+    )
+
+    assert uptime.calls[0]["status"] == "down"
+    assert uptime.calls[0]["message"] == "uncertain: 结果不确定，未重试"
+    qq_message = napcat.messages[0][1]
+    assert "结果：结果不确定" in qq_message
+    assert "尝试：第 2 次 / 共 2 次" in qq_message
+    assert "前序：BrowserTransientReadError@readiness" in qq_message
+    assert "test-only-token" not in qq_message
     database.dispose()
 
 

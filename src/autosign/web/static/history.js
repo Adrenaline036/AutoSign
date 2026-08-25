@@ -10,7 +10,8 @@ window.createHistoryUi = function createHistoryUi({api, element, showNotice, sta
       success: "成功",
       already_signed: "今日已签到",
       failed: "失败",
-      interaction_required: "需要登录"
+      interaction_required: "需要登录",
+      uncertain: "结果不确定"
     }[status] || status;
   }
 

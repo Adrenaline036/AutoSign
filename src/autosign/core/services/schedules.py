@@ -6,16 +6,19 @@ import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 
 from autosign.core.db import Account, Database, Schedule
 from autosign.core.services.accounts import AccountNotFoundError
-from autosign.plugin_sdk import SignResult, SignStatus
+from autosign.plugin_sdk import SignResult, SignStatus, sign_result_may_retry
 
 ScheduleExecutor = Callable[[str, str, int], Awaitable[SignResult]]
 ScheduleNotifier = Callable[[str, SignResult], Awaitable[None]]
+ExecutionAnnotator = Callable[[str, dict[str, Any]], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,11 +227,13 @@ class ScheduleCoordinator:
         notifier: ScheduleNotifier | None = None,
         *,
         poll_seconds: float = 15,
+        execution_annotator: ExecutionAnnotator | None = None,
     ) -> None:
         self._schedules = schedules
         self._executor = executor
         self._notifier = notifier
         self._poll_seconds = poll_seconds
+        self._execution_annotator = execution_annotator
         self._loop_task: asyncio.Task[None] | None = None
         self._jobs: set[asyncio.Task[None]] = set()
         self._logger = logging.getLogger("autosign.scheduler")
@@ -273,10 +278,23 @@ class ScheduleCoordinator:
 
     async def _execute(self, schedule: ScheduleView) -> None:
         result: SignResult | None = None
+        run_id = str(uuid4())
+        attempts: list[dict[str, Any]] = []
         try:
             for attempt in range(1, schedule.max_retries + 2):
                 result = await self._executor(schedule.account_id, "schedule", attempt)
-                if result.status is not SignStatus.FAILED:
+                result.details = {**result.details, "run_id": run_id, "attempt": attempt}
+                attempt_summary: dict[str, Any] = {
+                    "attempt": attempt,
+                    "status": result.status.value,
+                }
+                for key in ("error_type", "stage"):
+                    value = result.details.get(key)
+                    if isinstance(value, str):
+                        attempt_summary[key] = value
+                attempts.append(attempt_summary)
+                self._annotate_result(result, {"run_id": run_id, "attempt": attempt})
+                if not sign_result_may_retry(result):
                     break
                 if attempt <= schedule.max_retries:
                     await asyncio.sleep(schedule.retry_delay_minutes * 60)
@@ -290,6 +308,13 @@ class ScheduleCoordinator:
             self._schedules.record_status(schedule.id, SignStatus.FAILED.value)
             return
         if result is not None:
+            aggregate = {
+                "run_id": run_id,
+                "attempt_total": len(attempts),
+                "previous_attempts": attempts[:-1],
+            }
+            result.details = {**result.details, **aggregate}
+            self._annotate_result(result, aggregate)
             self._schedules.record_status(schedule.id, result.status.value)
             if self._notifier is not None:
                 try:
@@ -299,3 +324,10 @@ class ScheduleCoordinator:
                         "Schedule result notification crashed for account %s",
                         schedule.account_id,
                     )
+
+    def _annotate_result(self, result: SignResult, details: dict[str, Any]) -> None:
+        if self._execution_annotator is None:
+            return
+        record_id = result.details.get("execution_record_id")
+        if isinstance(record_id, str):
+            self._execution_annotator(record_id, details)
