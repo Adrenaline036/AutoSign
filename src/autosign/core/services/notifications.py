@@ -41,7 +41,7 @@ RESULT_STATUS_TEXT = {
     SignStatus.SUCCESS: "签到成功",
     SignStatus.ALREADY_SIGNED: "今日已签到",
     SignStatus.FAILED: "签到失败",
-    SignStatus.INTERACTION_REQUIRED: "需要重新登录",
+    SignStatus.INTERACTION_REQUIRED: "需要人工处理",
     SignStatus.UNCERTAIN: "结果不确定",
 }
 UNCERTAIN_UPTIME_MESSAGE = "uncertain: 结果不确定，未重试"

@@ -130,7 +130,8 @@ async def test_notification_service_maps_final_results_to_assigned_channels(
     assert "账户：通知测试" in napcat.messages[0][1]
     assert "结果：今日已签到" in napcat.messages[0][1]
     assert "耗时：321 ms" in napcat.messages[0][1]
-    assert "结果：需要重新登录" in napcat.messages[1][1]
+    assert "结果：需要人工处理" in napcat.messages[1][1]
+    assert "详情：需要重新登录" in napcat.messages[1][1]
     database.dispose()
 
 

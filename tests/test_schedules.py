@@ -142,6 +142,32 @@ async def test_uncertain_schedule_never_retries(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_interaction_required_response_never_retries(tmp_path: Path) -> None:
+    _, service, account_id = create_schedule(tmp_path)
+    schedule = service.get_for_account(account_id)
+    assert schedule is not None
+    schedule = replace(schedule, retry_delay_minutes=0)
+    state = _submission_state()
+    attempts: list[int] = []
+
+    async def execute(_account_id: str, _trigger: str, attempt: int) -> SignResult:
+        attempts.append(attempt)
+        return SignResult(
+            status=SignStatus.INTERACTION_REQUIRED,
+            message="captcha required after a confirmed response",
+            verified=False,
+            submission_state=state.RESPONSE_RECEIVED,
+            retryable=False,
+        )
+
+    coordinator = ScheduleCoordinator(service, execute)
+    await coordinator._execute(schedule)
+
+    assert attempts == [1]
+    assert service.get_for_account(account_id).last_status == "interaction_required"
+
+
+@pytest.mark.asyncio
 async def test_schedule_aggregates_attempts_under_one_run_id_for_notification(
     tmp_path: Path,
 ) -> None:

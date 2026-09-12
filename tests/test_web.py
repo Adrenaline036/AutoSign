@@ -97,6 +97,7 @@ def settings_for_test(data_dir: Path, key: str | None = None) -> Settings:
 def test_health_and_plugin_execution(tmp_path: Path) -> None:
     with TestClient(create_app(settings_for_test(tmp_path))) as client:
         dashboard = client.get("/")
+        icon = client.get("/assets/autosign-icon.png")
         accounts_script = client.get("/assets/accounts.js")
         history_script = client.get("/assets/history.js")
         browser_script = client.get("/assets/browser.js")
@@ -112,6 +113,11 @@ def test_health_and_plugin_execution(tmp_path: Path) -> None:
         execution = client.post(f"/api/v1/accounts/{account['id']}/execute")
 
     assert dashboard.status_code == 200
+    assert 'href="/assets/autosign-icon.png?v=calendar-1"' in dashboard.text
+    assert icon.status_code == 200
+    assert icon.headers["content-type"] == "image/png"
+    assert icon.headers["cache-control"] == "public, max-age=86400"
+    assert icon.content.startswith(b"\x89PNG\r\n\x1a\n")
     assert '<dialog id="secret-dialog"' not in dashboard.text
     assert '<dialog id="delete-account-dialog"' in dashboard.text
     assert '<dialog id="browser-login-dialog"' in dashboard.text
@@ -125,6 +131,7 @@ def test_health_and_plugin_execution(tmp_path: Path) -> None:
     assert '<script src="/assets/vikacg-recovery.js"></script>' in dashboard.text
     assert "window.createAccountsUi" in accounts_script.text
     assert "window.createHistoryUi" in history_script.text
+    assert 'interaction_required: "需要人工处理"' in history_script.text
     assert "window.createBrowserUi" in browser_script.text
     assert "window.createNotificationsUi" in notifications_script.text
     assert 'api("/api/v1/executions?limit=6")' in history_script.text
@@ -249,6 +256,13 @@ def test_source_and_health_versions_are_consistent(tmp_path: Path) -> None:
         health_version = client.get("/healthz").json()["version"]
 
     assert project["project"]["version"] == __version__ == health_version
+    for compose_name in ("compose.nas.yaml", "compose.nas.bootstrap.yaml"):
+        compose = Path(compose_name).read_text(encoding="utf-8")
+        image_lines = [
+            line.strip() for line in compose.splitlines() if line.strip().startswith("image:")
+        ]
+        assert image_lines
+        assert all(line == f"image: autosign:{__version__}" for line in image_lines)
 
 
 def test_local_preview_remote_browser_is_a_separate_interactive_page() -> None:

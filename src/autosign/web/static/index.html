@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AutoSign</title>
-    <link rel="icon" href="data:,">
+    <link rel="icon" type="image/png" href="/assets/autosign-icon.png?v=calendar-1">
     <style>
       :root {
         color-scheme: dark;
@@ -392,7 +392,7 @@
             <input id="schedule-retry-delay" type="number" min="1" max="120" value="5" required>
           </label>
           <p class="muted">实际执行时间为基础时间加 0 至随机延迟分钟。只有执行失败才会
-            重试；需要重新登录时不会反复尝试。</p>
+            重试；需要重新登录、验证码或其他人工处理时不会反复尝试。</p>
           <div class="modal-actions">
             <button id="schedule-delete" class="danger" type="button">删除计划</button>
             <button id="schedule-cancel" class="secondary" type="button">取消</button>

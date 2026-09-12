@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -12,7 +14,10 @@ from autosign.plugin_sdk import (
     PluginManifest,
     SignResult,
     SignStatus,
+    SubmissionState,
 )
+
+SleepCallable = Callable[[float], Awaitable[None]]
 
 
 class _FollowedForumParser(HTMLParser):
@@ -70,11 +75,22 @@ class BaiduTiebaPlugin(AutoSignPlugin):
     SIGN_URL = "https://tieba.baidu.com/sign/add"
     MAX_PAGES = 100
     MAX_FORUMS = 500
+    SIGN_INTERVAL_SECONDS = 3.0
+    CAPTCHA_REQUIRED_CODES = frozenset({"2150040"})
+    CAPTCHA_MARKERS = ("need vcode", "需要验证码", "请输入验证码")
+    LOGIN_REQUIRED_MARKERS = ("登录", "bduss", "用户未登录")
+    RATE_LIMIT_MARKERS = (
+        "操作过于频繁",
+        "请求过于频繁",
+        "too many requests",
+        "rate limit",
+    )
+    HALT_REASONS = frozenset({"captcha_required", "login_required", "rate_limited"})
 
     manifest = PluginManifest(
         id="baidu_tieba",
         name="百度贴吧",
-        version="0.1.1",
+        version="0.1.2",
         description="获取当前百度账户关注的贴吧并逐吧签到，汇总每个贴吧的结果。",
         domains=["tieba.baidu.com", "passport.baidu.com"],
         login_url=LOGIN_URL,
@@ -89,6 +105,9 @@ class BaiduTiebaPlugin(AutoSignPlugin):
             PluginCapability.BROWSER_SIGN,
         },
     )
+
+    def __init__(self, *, sleep: SleepCallable = asyncio.sleep) -> None:
+        self._sleep = sleep
 
     async def sign(self, context: PluginContext) -> SignResult:
         browser = context.browser
@@ -138,41 +157,94 @@ class BaiduTiebaPlugin(AutoSignPlugin):
                 status=SignStatus.ALREADY_SIGNED,
                 message="当前百度账户没有关注的贴吧，无需签到。",
                 verified=True,
-                details={"total": 0, "success": 0, "already_signed": 0, "failed": 0},
+                details={
+                    "total": 0,
+                    "attempted": 0,
+                    "success": 0,
+                    "already_signed": 0,
+                    "failed": 0,
+                    "interaction_required": 0,
+                    "not_attempted": 0,
+                    "not_attempted_forums": [],
+                    "forums": [],
+                },
             )
 
         results: list[dict[str, Any]] = []
-        for forum in forums:
+        halt_reason: str | None = None
+        halted_at_forum: str | None = None
+        for index, forum in enumerate(forums):
+            if index:
+                await self._sleep(self.SIGN_INTERVAL_SECONDS)
             response = await browser.post_form(
                 self.SIGN_URL,
                 {"ie": "utf-8", "kw": forum, "tbs": tbs},
             )
-            results.append(self._classify_sign_response(forum, response.status, response.text))
+            item = self._classify_sign_response(forum, response.status, response.text)
+            item["sequence"] = index + 1
+            if response.timings_ms:
+                item["timings_ms"] = dict(response.timings_ms)
+            results.append(item)
+            reason = str(item.get("reason", ""))
+            if reason in self.HALT_REASONS:
+                halt_reason = reason
+                halted_at_forum = forum
+                break
 
         success_count = sum(item["status"] == "success" for item in results)
         already_count = sum(item["status"] == "already_signed" for item in results)
         failed_items = [item for item in results if item["status"] == "failed"]
         login_items = [item for item in results if item["status"] == "interaction_required"]
+        not_attempted_forums = forums[len(results) :]
         details = {
-            "total": len(results),
+            "total": len(forums),
+            "attempted": len(results),
             "success": success_count,
             "already_signed": already_count,
             "failed": len(failed_items),
             "interaction_required": len(login_items),
+            "not_attempted": len(not_attempted_forums),
+            "not_attempted_forums": not_attempted_forums,
+            "sign_interval_seconds": self.SIGN_INTERVAL_SECONDS,
             "forums": results,
         }
+        if halt_reason is not None:
+            details["halt_reason"] = halt_reason
+            details["halted_at_forum"] = halted_at_forum
         summary = (
-            f"百度贴吧共处理 {len(results)} 个关注吧：签到成功 {success_count} 个，"
-            f"今日已签 {already_count} 个，失败 {len(failed_items)} 个。"
+            f"百度贴吧共发现 {len(forums)} 个关注吧，已尝试 {len(results)} 个："
+            f"签到成功 {success_count} 个，今日已签 {already_count} 个，"
+            f"失败 {len(failed_items)} 个，需要人工处理 {len(login_items)} 个。"
         )
         if login_items:
+            if halt_reason == "captcha_required":
+                action = "贴吧要求验证码"
+            else:
+                action = "签到期间登录状态失效"
             return SignResult(
                 status=SignStatus.INTERACTION_REQUIRED,
-                message=f"{summary} 签到期间登录状态失效，请重新进行交互登录。",
+                message=(
+                    f"{summary} {action}，已停止后续 {len(not_attempted_forums)} 个请求；"
+                    "请在贴吧官方页面完成人工处理，AutoSign 不会自动重试。"
+                ),
                 verified=False,
                 details=details,
+                submission_state=SubmissionState.RESPONSE_RECEIVED,
+                retryable=False,
             )
         if failed_items:
+            if halt_reason == "rate_limited":
+                return SignResult(
+                    status=SignStatus.FAILED,
+                    message=(
+                        f"{summary} 检测到贴吧频率限制，已停止后续 "
+                        f"{len(not_attempted_forums)} 个请求，AutoSign 不会自动重试。"
+                    ),
+                    verified=False,
+                    details=details,
+                    submission_state=SubmissionState.RESPONSE_RECEIVED,
+                    retryable=False,
+                )
             failed_names = "、".join(item["forum"] for item in failed_items[:5])
             if len(failed_items) > 5:
                 failed_names += "等"
@@ -181,6 +253,8 @@ class BaiduTiebaPlugin(AutoSignPlugin):
                 message=f"{summary} 失败贴吧：{failed_names}",
                 verified=False,
                 details=details,
+                submission_state=SubmissionState.RESPONSE_RECEIVED,
+                retryable=False,
             )
         if success_count:
             return SignResult(
@@ -188,12 +262,14 @@ class BaiduTiebaPlugin(AutoSignPlugin):
                 message=summary,
                 verified=True,
                 details=details,
+                submission_state=SubmissionState.RESPONSE_RECEIVED,
             )
         return SignResult(
             status=SignStatus.ALREADY_SIGNED,
             message=summary,
             verified=True,
             details=details,
+            submission_state=SubmissionState.RESPONSE_RECEIVED,
         )
 
     async def _load_followed_forums(self, browser: Any) -> tuple[list[str], SignResult | None]:
@@ -248,17 +324,36 @@ class BaiduTiebaPlugin(AutoSignPlugin):
         error_text = str(payload.get("error", "") if payload else "").strip()
         result_code = payload.get("no") if payload else None
         excerpt = " ".join((error_text or response_text).split())[:200]
-        if http_status < 400 and str(result_code) == "0":
-            status = "success"
-        elif any(marker in error_text for marker in ("已经签", "已签到", "签过")):
-            status = "already_signed"
-        elif any(marker in error_text for marker in ("登录", "BDUSS", "用户未登录")):
+        marker_text = " ".join(response_text.split()).casefold()
+        code_text = str(result_code).strip()
+        if code_text in cls.CAPTCHA_REQUIRED_CODES or any(
+            marker.casefold() in marker_text for marker in cls.CAPTCHA_MARKERS
+        ):
             status = "interaction_required"
+            reason = "captcha_required"
+        elif any(marker.casefold() in marker_text for marker in cls.LOGIN_REQUIRED_MARKERS):
+            status = "interaction_required"
+            reason = "login_required"
+        elif http_status == 429 or any(
+            marker.casefold() in marker_text for marker in cls.RATE_LIMIT_MARKERS
+        ):
+            status = "failed"
+            reason = "rate_limited"
+        elif http_status < 400 and code_text == "0":
+            status = "success"
+            reason = "signed"
+        elif code_text == "1101" or any(
+            marker in error_text for marker in ("已经签", "已签到", "签过")
+        ):
+            status = "already_signed"
+            reason = "already_signed"
         else:
             status = "failed"
+            reason = "server_rejected"
         return {
             "forum": forum,
             "status": status,
+            "reason": reason,
             "code": result_code,
             "http_status": http_status,
             "message": excerpt,

@@ -9,6 +9,14 @@ STATIC_DIR = Path(__file__).parents[1] / "static"
 def create_frontend_assets_router() -> APIRouter:
     router = APIRouter()
 
+    @router.get("/assets/autosign-icon.png", include_in_schema=False)
+    async def autosign_icon() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "autosign-icon.png",
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
     @router.get("/assets/accounts.js", include_in_schema=False)
     async def accounts_script() -> FileResponse:
         return FileResponse(
