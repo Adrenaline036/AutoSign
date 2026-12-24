@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import login_fixtures as fixtures
 import pytest
 from conftest import sample
 from login_fixtures import Chrome, website
@@ -261,3 +262,109 @@ def test_snapshot_requires_site_session(passport, missing, caplog):
     assert err.value.code == "LOGIN_INCOMPLETE"
     assert context.new_page.await_count == (missing == "after")
     assert "private-demo" not in caplog.text and "STOKEN" not in caplog.text
+
+
+@pytest.mark.parametrize(("cached", "system", "selection"), [
+    ("ready", "ready", False), ("sandbox", "ready", True), ("failed", "ready", None),
+    ("sandbox", "sandbox", None), ("ready", "failed", None),
+])
+def test_comparison(monkeypatch, folder, cached, system, selection):
+    launch = AsyncMock(side_effect=[cached, system])
+    monkeypatch.setattr(fixtures, "probe", launch)
+    check = fixtures.compare(folder, "cache", "chrome")
+    if selection is None:
+        with pytest.raises(RuntimeError, match="comparison failed"):
+            asyncio.run(check)
+    else:
+        assert asyncio.run(check) is selection
+    folders = [call.args[2] for call in launch.await_args_list]
+    assert folders == [folder/"playwright", folder/"system"]
+
+
+@pytest.mark.parametrize("value", ["", "relative", "private-missing"])
+def test_bad_override(folder, monkeypatch, value):
+    if value == "private-missing":
+        value = str(folder/value)
+    monkeypatch.setenv("CHROME_BIN", value)
+    with pytest.raises(RuntimeError, match="executable unavailable") as err:
+        asyncio.run(Chrome(sample(), folder, Mock(), "").start())
+    assert "private" not in str(err.value)
+
+
+@pytest.mark.parametrize(("exit_code", "text", "expected"), [
+    (-6, b"FATAL: No usable sandbox!", "signal=6 port=False page=False reason=sandbox"),
+    (1, b"Failed to move to new namespace", "exit=1 port=False page=False reason=namespace"),
+    (0, b"unexpected exit", "exit=0 port=False page=False reason=unknown"),
+    (127, b"error while loading shared libraries", "exit=127 port=False page=False reason=library"),
+])
+def test_browser_diagnostics(monkeypatch, folder, exit_code, text, expected):
+    async def scenario():
+        secret = b"https://private.invalid/secret"
+        stderr = AsyncMock()
+        stderr.read.side_effect = [secret*1000, text[:8], text[8:], secret, b""]
+        process = SimpleNamespace(returncode=exit_code, stderr=stderr)
+        spawn = AsyncMock(return_value=process)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        monkeypatch.setenv("CHROME_BIN", fixtures.sys.executable)
+        monkeypatch.setattr(fixtures, "version", lambda exe: "149.0.0.1")
+        server = SimpleNamespace(server_port=443, ready=fixtures.threading.Event())
+        browser = Chrome(sample(), folder, server, "PRIVATE")
+        with pytest.raises(fixtures.StartupError) as err:
+            await browser.start()
+        await browser.close()
+        assert stderr.read.await_count == 5 and browser.reader.done()
+        assert "configured 149.0.0.1 early-exit" in str(err.value) and expected in str(err.value)
+        assert "private" not in str(err.value).lower() and str(folder) not in str(err.value)
+        assert "--no-sandbox" not in spawn.call_args.args
+        assert spawn.call_args.kwargs["stderr"] == asyncio.subprocess.PIPE
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_start_cleanup(folder, monkeypatch, cancel):
+    async def scenario():
+        process = Mock(returncode=None, wait=AsyncMock())
+        process.stderr.read = AsyncMock(return_value=b"")
+        process.terminate.side_effect = lambda: setattr(process, "returncode", 1)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+        monkeypatch.setenv("CHROME_BIN", fixtures.sys.executable)
+        monkeypatch.setattr(fixtures, "version", lambda exe: "149.0.0.1")
+        browser = Chrome(sample(), folder, Mock(server_port=443), "")
+        if cancel:
+            task = asyncio.create_task(browser.start())
+            await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            timeout = asyncio.timeout
+            monkeypatch.setattr(asyncio, "timeout", lambda seconds: timeout(0))
+            with pytest.raises(fixtures.StartupError, match="timeout"):
+                await browser.start()
+        await browser.close()
+        assert browser.reader.done()
+        process.terminate.assert_called_once()
+        process.wait.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("detail", "expected"), [
+    (b'operation="userns_create" pid=321', "denied"),
+    (b'operation="userns_create" pid=3210', "unconfirmed"),
+    (b'operation="userns_create" ppid=321', "unconfirmed"),
+    (b'operation="open" pid=321', "unconfirmed"),
+])
+def test_restricted_audit_lookup(monkeypatch, detail, expected, capsys):
+    response = SimpleNamespace(returncode=0, stdout=b'apparmor="DENIED" ' + detail + b' private')
+    run = Mock(return_value=response)
+    monkeypatch.setattr(fixtures.subprocess, "run", run)
+    assert fixtures.namespace_denial(321, 100) == expected
+    command, = run.call_args.args
+    assert command[:2] == ["journalctl", "-k"] and "--since=@100" in command
+    assert "--lines=1" in command and "pid=321" in command[-1]
+    assert run.call_args.kwargs == {"capture_output": True, "timeout": 3}
+    run.side_effect = PermissionError("private")
+    assert fixtures.namespace_denial(321, 100) == "unavailable"
+    assert capsys.readouterr() == ("", "")

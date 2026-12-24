@@ -31,7 +31,8 @@ def inventory():
         if not (name.startswith("src/autosign/") and name.endswith(".py")
                 or name == "frontend/favicon.svg"
                 or name.startswith("frontend/") and path.suffix in (".js", ".css", ".html")
-                or name in ("Dockerfile", "docker-entrypoint.sh", "requirements.docker.lock")):
+                or name in ("Dockerfile", "LICENSE", "docker-entrypoint.sh",
+                            "requirements.docker.lock")):
             raise ValueError(name)
         if not checked(path).is_file() or path.stat().st_nlink != 1:
             raise ValueError(name)

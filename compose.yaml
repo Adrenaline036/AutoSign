@@ -15,6 +15,7 @@ services:
     shm_size: 1gb
     environment:
       AUTOSIGN_TRUSTED_HOSTS: "${AUTOSIGN_TRUSTED_HOSTS:-}"
+    # 本地源码构建沿用全网卡绑定。管理页无密码，请先限制可访问的设备。
     ports:
       - "0.0.0.0:18080:8000"
     volumes:

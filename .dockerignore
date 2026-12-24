@@ -1,5 +1,6 @@
 **
 !Dockerfile
+!LICENSE
 !docker-entrypoint.sh
 !frontend/favicon.svg
 !frontend/index.html

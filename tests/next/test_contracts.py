@@ -50,7 +50,7 @@ class Contracts(unittest.TestCase):
         self.now = 1789030000
 
     def test_limits(self):
-        for base, limit in [("src/autosign", 3500), ("tests/next", 6000)]:
+        for base, limit in [("src/autosign", 3500), ("tests/next", 6400)]:
             sizes = [len(p.read_bytes().splitlines()) for p in (ROOT/base).rglob("*.py")]
             if base == "tests/next":
                 sizes.extend(len(p.read_bytes().splitlines())

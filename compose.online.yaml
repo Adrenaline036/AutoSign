@@ -1,0 +1,22 @@
+name: autosign-0190
+services:
+  autosign:
+    platform: linux/amd64
+    image: ghcr.io/adrenaline036/autosign:1.0.0@sha256:${AUTOSIGN_IMAGE_SHA256:?Set the verified release digest without the sha256 prefix}
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/seccomp/check-chroot-pid-user-zygote.json
+    shm_size: 1gb
+    environment:
+      AUTOSIGN_TRUSTED_HOSTS: "${AUTOSIGN_TRUSTED_HOSTS:-}"
+    # 管理页面无密码。需要远程访问时先配置防火墙，见部署说明。
+    ports:
+      - "127.0.0.1:18080:8000"
+    volumes:
+      - state0190:/work
+volumes:
+  state0190:

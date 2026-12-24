@@ -8,7 +8,8 @@ def test_inputs():
     from build_context import inventory
 
     files = dict(inventory())
-    assert len(files) == 49
+    assert len(files) == 50
+    assert files["LICENSE"] == (ROOT/"LICENSE").read_bytes()
     assert "frontend/favicon.svg" in files
     assert {"frontend/index.html", "src/autosign/__main__.py"} <= files.keys()
     assert not any("autosign_next" in p or ".env" in p or "data/" in p for p in files)

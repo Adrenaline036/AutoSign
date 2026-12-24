@@ -1,83 +1,46 @@
-# AutoSign 1.0.0
+# AutoSign
 
-AutoSign 在私有网络中管理多个签到账号。浏览器打开今日总览，可以添加账号、在当前页登录、立即签到、修改计划或查看运行状态。签到记录按一次任务合并重试，支持站点、账号与状态筛选。
+在自己的电脑或 NAS 上管理多个站点的签到。打开网页就能登录账号、设置每日计划、查看签到记录，还可以用 Bark 接收异常提醒和每日简报。
 
-内置百度贴吧、百合会、ACGRip 与科研通。站点需要验证码或人工确认时，请在登录工作区完成。科研通强制直连。Bark 用于异常提醒和每日简报。
+**1.0.0 正在准备发布。** 目前可以[从源码运行](docs/development.md)。[已发布的 v0.18.3](https://github.com/Adrenaline036/AutoSign/releases/tag/v0.18.3) 使用旧数据格式。1.0.0 的镜像和部署包尚未开放下载。
 
-## NAS 离线安装
+> **管理页面没有管理员密码。** 能连上服务的设备可能操作所有账号。请仅供可信设备使用，勿转发到公网。升级前请先看[数据兼容与回退](docs/install.md#升级与回退)。
 
-1. 保留旧项目和数据，把新版部署包解压到独立目录，保持 `deploy/seccomp/` 目录结构。需要 Linux amd64 Docker、用户命名空间、seccomp 和 Compose v2。先确认 18080 端口空闲，限制仅可信设备访问。不要将服务暴露到公网。
-2. 在解压目录核对校验和并导入镜像。首次部署不需要环境文件、密钥或 IP 配置。
+| 我想做什么 | 入口 | 所需环境 |
+| --- | --- | --- |
+| 安装到能访问 GHCR 的主机 | [在线部署](docs/install.md#在线部署)，发布后首选 Online 包 | Linux amd64、Docker、Compose v2 |
+| 给不方便拉取镜像的 NAS 安装 | [离线安装](docs/install.md#离线安装)，NAS 包自带镜像 | 同上，签到时仍需访问目标站点 |
+| 运行源码、测试或增加站点 | [开发环境](docs/development.md) · [架构](docs/architecture.md) · [插件示例](docs/plugins.md) | Python 3.11、Chromium，前端无需编译 |
 
-```sh
-sha256sum -c SHA256SUMS.txt
-docker load -i autosign-1.0.0-linux-amd64.tar
-docker compose config --quiet
-docker compose up -d --no-build
-docker compose ps
-```
+## 日常使用
 
-3. 打开 `http://NAS的IPv4地址:18080`，例如 `http://192.168.1.20:18080`。检查 `/healthz`、首页和登录工作区。首次新库有四个站点、零个账号。旧版 0.18.x 数据不可直接挂载，请重新登录。不要让两套服务调度同一账号。
+![桌面总览，四个演示账号中三个今天已签到](docs/images/overview-1440.png)
 
-从 0.19.6 升级时，先停旧服务并备份整个数据卷。沿用原 Compose 项目名、卷及可信主机名等自定义配置，只更新镜像和配套文件。启动后核对原账号和运行状态中的 AutoSign 1.0.0。
+1. 在「今日总览」添加账号。支持百度贴吧、百合会、ACGRip、科研通。
+2. 点「去登录」，在工作区完成站点要求的登录与验证。等待页面跳回站点，再点「完成并保存」。
+3. 在「编辑」里设置时间、时区、随机延迟和重试。需要临时执行时点「立即签到」。
+4. 打开「签到记录」查看结果及尝试轨迹。遇到「结果不确定」时先到站点核实，避免重复提交。
 
-## Bark 通知
+只使用自己有权操作的账号，并遵守各站点规则。站点调整页面或要求人工验证时，任务可能暂停或失败。科研通固定直连。贴吧会按顺序处理关注的吧，记录中只展示统计。
 
-在今日总览里将服务地址和设备 Key 分开填写。官方地址只填 `https://api.day.app`。已加入允许列表的自建服务可保留反代子路径。若之前把设备 Key 拼在官方地址后，请重新填写地址，保存后发送测试。留空的凭据保持不变。
+## 界面预览
 
-开启通知后，最终异常立即单独提醒。每天按简报时区发送一次「AutoSign 每日简报」，有异常或没有账号也会发送。到点仍在执行、排队、等待重试或随机延迟的任务结束后再发送，跨午夜仍归原日。
+截图来自实际运行的程序，全部使用合成数据。登录工作区中展示的是离线示例站点。点击图片可查看原尺寸。
 
-账号总数按结算时现存账号统计。已启用任务要求账号和定时都开启。每个已启用任务按简报截止时对应的账号本地日期统计，定时看计划日，手动看启动日。只取截止前发起或计划到点的最后一次结果，成功和已签算成功，失败、需人工处理和结果不确定算异常。尚无结果的任务不计入两项，建议把简报时间安排在最后一个任务之后。
+| 页面 | 桌面 | 手机 |
+| --- | --- | --- |
+| 今日总览 | [桌面大图](docs/images/overview-1440.png) | [手机大图](docs/images/overview-390.png) |
+| 登录工作区 | [桌面大图](docs/images/login-1440.png) | [手机大图](docs/images/login-390.png) |
+| 签到记录 | [桌面大图](docs/images/history-1440.png) | [手机大图](docs/images/history-390.png) |
 
-## 访问与登录
+<p>
+  <img width="30%" src="docs/images/overview-390.png" alt="手机上的账号与计划">
+  <img width="30%" src="docs/images/login-390.png" alt="手机上的登录工作区">
+  <img width="30%" src="docs/images/history-390.png" alt="手机上的签到记录">
+</p>
 
-默认发布所有 IPv4 接口的 18080 端口。直连允许 10/8、172.16/12、192.168/16、100.64/10 和 127/8 段的规范 IPv4 地址。局域网、Tailscale 和 EasyTier 可使用对应可达 IP。默认不接受未列出的主机名、IPv6 或转发头，要求写操作和登录连接同源。
+## 帮助与参与
 
-### 可选主机名
-
-使用设备名称访问时，把 Compose 的 `services.autosign.environment` 中已有的 `AUTOSIGN_TRUSTED_HOSTS` 值改为实际名称。仅用 IP 可保持原样，不需要 .env。下面是示例：
-
-```yaml
-    environment:
-      AUTOSIGN_TRUSTED_HOSTS: "nas-home,nas-home.example.internal"
-```
-
-更新该项目后使用 `http://nas-home:18080/`。名称必须能在客户端解析到 NAS。多个名称用英文逗号分隔，短名和完整名称分别列出，不含协议、端口、尾点或通配符。只匹配列出的名称，原私网 IP 仍可用。仅在直连模式使用，不能同时设置单一来源或受信反代。
-
-**服务无管理员密码。** 所有能连接的人都可能管理账号。Host 校验不验证客户端身份。仅允许可信设备通过 NAS 防火墙和组网访问控制连接，确认不可信设备无法访问。直连使用 HTTP，跨不可信网络请使用加密组网。
-
-可选配置在 Compose 服务的 `environment` 中显式添加。指定 `PUBLIC_ORIGIN`（完整来源，无路径或末尾斜杠）将切换至单一来源。HTTPS 反代须同时提供 `AUTOSIGN_TRUSTED_PROXY`，填容器实际看到的代理 IP。代理须覆盖 Host、X-Forwarded-Host、X-Forwarded-Proto，保留浏览器 Origin 并支持 WebSocket。禁止直接透传客户端自填的转发头。
-
-- `AUTOSIGN_BROWSER_PROXY` 是可选浏览器代理。`AUTOSIGN_DIRECT_DOMAINS` 以逗号分隔。交互登录不支持需要认证的代理。
-- 仅公开应用端口。TigerVNC 和 Chromium 调试端口限容器回环。先点击远端输入框，再在登录画布中粘贴文字。
-- 运行用户为 10001，容器移除全部能力并启用 no-new-privileges。随包策略位于 `deploy/seccomp/`，保留官方原件、来源校验记录及验收使用的最小派生策略。派生差异在整个容器生效。若浏览器无法启动，检查引擎与用户命名空间兼容性，保留沙箱及权限限制。
-- 最多同时打开两个登录工作区，空闲 15 分钟后过期。未识别时可继续登录，强制保存后仍需验证。会话结束后自动回收对应的私有内存目录。强杀进程或目录身份异常可能留下临时数据。
-
-## 持久化和回退
-
-命名卷 `state0190` 挂载到 `/work`。首次空库自动生成 32 字节密钥，存放在 `/work/db/master.key`，Linux 文件权限 0600，数据库为 `/work/db/autosign019.sqlite`。密钥和数据库同卷，卷泄露可能导致凭据泄露。请限制卷及备份的访问权限，停机后备份整个卷，恢复时一并还原。已有库缺钥、错钥或初始化不完整会拒绝启动，保留现场并恢复原配套文件。
-
-沿用 0.19.0 外置密钥时，必须继续通过安全方式注入同一个 `AUTOSIGN_MASTER_KEY` 并挂载对应卷，不能同时提供卷内密钥。核对 Compose 项目名和卷名后再启动，避免误建新卷。
-
-需要回退时先停止新版服务，保留新版卷。使用旧版本原有的项目目录、镜像、配置、主密钥与旧卷启动旧服务。不要并行启用操作同一批账号的定时任务。检查旧版健康状态和账号清单后再恢复调度。
-
-## 源码与 wheel
-
-使用 Python 3.11。在独立虚拟环境中安装项目或 wheel，设置同一终端的主密钥环境变量，准备独立、空的绝对数据目录。示例中的目录请替换为本机真实路径。
-
-```sh
-python -m autosign --directory /srv/autosign019/db --database autosign019.sqlite --port 18080
-```
-
-源码模式读取仓根 `frontend/`，wheel 内置相同文件，前端无需编译。完整交互登录推荐使用容器。缺少 Linux 登录组件或 noVNC 模块时，登录入口返回不可用，其他管理功能仍可访问。
-
-## 开发验证
-
-```sh
-python -m pip install -e ".[dev]"
-python -m playwright install chromium
-python -m ruff check src tests tools
-python -m pytest
-```
-
-浏览器测试使用合成站点。Windows 的回环 CDP 验证还需本机 Chrome。容器实测由独立验收入口显式运行。CI 执行静态检查和测试，不自动发布制品。
+- [安装、网络配置、备份和故障排查](docs/install.md) · [版本变化](CHANGELOG.md)
+- [贡献指南](CONTRIBUTING.md) · [普通问题](https://github.com/Adrenaline036/AutoSign/issues) · [安全问题](SECURITY.md)
+- [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [发布检查清单](docs/release.md)

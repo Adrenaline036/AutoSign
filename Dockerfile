@@ -23,7 +23,11 @@ RUN mkdir -p /opt/novnc /tmp/.X11-unix /work/db && chmod 1777 /tmp/.X11-unix && 
 COPY frontend/ /app/frontend/
 COPY src/autosign/ /app/src/autosign/
 COPY docker-entrypoint.sh /opt/entrypoint.sh
-LABEL org.opencontainers.image.version="1.0.0"
+COPY LICENSE /app/LICENSE
+ARG VCS_REF
+LABEL org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.source="https://github.com/Adrenaline036/AutoSign" \
+      org.opencontainers.image.revision="${VCS_REF}"
 USER autosign
 EXPOSE 8000
 ENTRYPOINT ["/bin/sh", "/opt/entrypoint.sh"]
