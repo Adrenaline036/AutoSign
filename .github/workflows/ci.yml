@@ -16,7 +16,15 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python -m ruff check src tests tools
       - name: Compare native sandboxed Chrome launches
-        run: python tests/next/login_fixtures.py
+        run: |
+          if [[ -v CHROME_BIN ]]; then
+            [[ "$CHROME_BIN" -ef /usr/bin/google-chrome && -x "$CHROME_BIN" ]]
+            unset CHROME_BIN
+          fi
+          python tests/next/login_fixtures.py
+          if ! grep -q '^CHROME_BIN=' "$GITHUB_ENV"; then
+            python -c 'from playwright.sync_api import sync_playwright; pw = sync_playwright().start(); print("CHROME_BIN=" + pw.chromium.executable_path); pw.stop()' >> "$GITHUB_ENV"
+          fi
       - name: Verify two captures in three independent profiles
         run: |
           for run in 1 2 3; do
