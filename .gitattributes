@@ -5,3 +5,4 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 Dockerfile text eol=lf
+deploy/seccomp/*.json -text

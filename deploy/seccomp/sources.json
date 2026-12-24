@@ -1,0 +1,14 @@
+{
+  "engine": "29.8.2 8af9fe3 linux amd64",
+  "size": 13470,
+  "sources": {
+    "https://raw.githubusercontent.com/moby/moby/8af9fe3/go.mod": "95c8c3026c7d08d11159f3998752776e9dac90954e4b1bf96b3a0bbbe63a1690",
+    "https://raw.githubusercontent.com/moby/moby/8af9fe3/daemon/seccomp_linux.go": "55e1211b2e32a5828a69f821a8213b5f95c409f7523e6c51c2a742bc347ab668",
+    "https://raw.githubusercontent.com/moby/profiles/seccomp/v0.2.3/seccomp/generate.go": "b845078f7d99ff182aeb2b5f274d21bd230fcd7afe7c54a7c4ff1e3e41fb0836",
+    "https://raw.githubusercontent.com/moby/profiles/seccomp/v0.2.3/seccomp/seccomp_linux_test.go": "360e9795bcc12c137e5118803678726ad29e929df62ce8b1fd96a744cedd727d",
+    "https://raw.githubusercontent.com/moby/moby/8af9fe3/vendor/github.com/moby/profiles/seccomp/default_linux.go": "03502b513ed42b3434b63648831d221de996c715933b2df66223325878e1f630",
+    "https://raw.githubusercontent.com/moby/profiles/seccomp/v0.2.3/seccomp/default_linux.go": "03502b513ed42b3434b63648831d221de996c715933b2df66223325878e1f630",
+    "https://raw.githubusercontent.com/moby/moby/8af9fe3/vendor/github.com/moby/profiles/seccomp/default.json": "536529b665dd0972c37bfb569f5d4ac8a53592e7b00752bc39ff063ca9864c74",
+    "https://raw.githubusercontent.com/moby/profiles/seccomp/v0.2.3/seccomp/default.json": "536529b665dd0972c37bfb569f5d4ac8a53592e7b00752bc39ff063ca9864c74"
+  }
+}

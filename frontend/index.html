@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>今日总览 · AutoSign</title>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles/theme.css">
+  <link rel="stylesheet" href="/styles/app.css">
+  <link rel="stylesheet" href="/styles/overview.css">
+  <link rel="stylesheet" href="/styles/panels.css">
+  <link rel="stylesheet" href="/styles/login.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <div id="shell">
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="#overview" aria-label="AutoSign 今日总览">AutoSign</a>
+        <nav aria-label="主导航">
+          <a href="#overview">今日总览</a>
+          <a href="#history">签到记录</a>
+        </nav>
+        <div class="themes" role="group" aria-label="外观">
+          <button data-theme="system" aria-label="跟随系统">跟随系统</button>
+          <button data-theme="dark" aria-label="深色">深色</button>
+          <button data-theme="light" aria-label="浅色">浅色</button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap" id="main">
+      <section id="overview" aria-label="今日总览"><p role="status">正在读取账号…</p></section>
+      <section id="history" aria-label="签到记录" hidden></section>
+    </main>
+  </div>
+  <section id="workspace" aria-label="登录工作区" hidden></section>
+  <dialog id="drawer" aria-labelledby="drawer-title"></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

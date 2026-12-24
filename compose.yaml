@@ -1,34 +1,23 @@
+name: autosign-0190
 services:
   autosign:
+    image: autosign:1.0.0
     build:
       context: .
-    container_name: autosign
+      dockerfile: Dockerfile
     restart: unless-stopped
-    shm_size: "512mb"
+    init: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/seccomp/check-chroot-pid-user-zygote.json
+    shm_size: 1gb
     environment:
-      AUTOSIGN_ENVIRONMENT: production
-      AUTOSIGN_HOST: 0.0.0.0
-      AUTOSIGN_PORT: 8000
-      AUTOSIGN_DATA_DIR: /data
-      AUTOSIGN_LOG_LEVEL: INFO
-      AUTOSIGN_DATABASE_BUSY_TIMEOUT_MS: ${AUTOSIGN_DATABASE_BUSY_TIMEOUT_MS:-2000}
-      AUTOSIGN_BROWSER_HEADLESS: "false"
-      AUTOSIGN_BROWSER_LIVE_ENABLED: "true"
-      AUTOSIGN_BROWSER_NATIVE_EXECUTABLE: /usr/local/bin/autosign-browser
-      AUTOSIGN_BROWSER_SESSION_TIMEOUT_SECONDS: ${AUTOSIGN_BROWSER_SESSION_TIMEOUT_SECONDS:-900}
-      AUTOSIGN_BROWSER_SESSION_CLEANUP_POLL_SECONDS: ${AUTOSIGN_BROWSER_SESSION_CLEANUP_POLL_SECONDS:-60}
-      AUTOSIGN_BROWSER_AUTOMATION_CAPACITY: ${AUTOSIGN_BROWSER_AUTOMATION_CAPACITY:-2}
-      AUTOSIGN_BROWSER_INTERACTIVE_CAPACITY: ${AUTOSIGN_BROWSER_INTERACTIVE_CAPACITY:-1}
-      AUTOSIGN_SCHEDULER_POLL_SECONDS: "15"
-      AUTOSIGN_BACKUP_ENABLED: ${AUTOSIGN_BACKUP_ENABLED:-false}
-      AUTOSIGN_BACKUP_DAILY_TIME: ${AUTOSIGN_BACKUP_DAILY_TIME:-03:30}
-      AUTOSIGN_BACKUP_TIMEZONE: ${AUTOSIGN_BACKUP_TIMEZONE:-Asia/Shanghai}
-      AUTOSIGN_BACKUP_RETENTION_COUNT: ${AUTOSIGN_BACKUP_RETENTION_COUNT:-7}
-      AUTOSIGN_BACKUP_PASSWORD: ${AUTOSIGN_BACKUP_PASSWORD:-}
-      AUTOSIGN_AUTH_SECURE_COOKIE: "false"
-      AUTOSIGN_MASTER_KEY: ${AUTOSIGN_MASTER_KEY:?Run python -m autosign init-key first}
-      TZ: Asia/Shanghai
+      AUTOSIGN_TRUSTED_HOSTS: "${AUTOSIGN_TRUSTED_HOSTS:-}"
     ports:
-      - "8000:8000"
+      - "0.0.0.0:18080:8000"
     volumes:
-      - ./data:/data
+      - state0190:/work
+volumes:
+  state0190:

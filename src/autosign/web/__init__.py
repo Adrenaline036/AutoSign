@@ -1,2 +1,0 @@
-"""AutoSign web application."""
-

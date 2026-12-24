@@ -1,3 +1,1 @@
-"""AutoSign application package."""
-
-__version__ = "0.18.3"
+"""独立数据卷上的签到服务。"""

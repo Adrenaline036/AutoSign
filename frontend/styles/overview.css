@@ -1,0 +1,79 @@
+.daily {
+  display: grid;
+  grid-template-columns: auto auto minmax(90px,1fr) auto;
+  align-items: center;
+  gap: clamp(16px, 2vw, 32px);
+  padding: 19px 24px;
+}
+.daily h1 { font-size: 17px; font-weight: 600; letter-spacing: 0 }
+.daily strong { font-size: 22px; margin-left: 8px }
+.daily time { white-space: nowrap }
+.progress { height: 5px; background: var(--stroke); border-radius: 4px; overflow: hidden }
+.progress span { display: block; height: 100%; background: var(--primary) }
+.metrics { display: flex; gap: 24px; color: var(--secondary); font-size: 14px }
+.metrics b { color: var(--text); margin-left: 4px }
+.section-title { margin: 24px 0 14px }
+.section-title h2 { font-size: 19px }
+.section-title h2 span { font-size: 15px; font-weight: 500; color: var(--dim); margin-left: 3px }
+.accounts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px }
+.account { padding: 20px 23px 16px; min-width: 0 }
+.account-tools, .account-actions, .facts > div > div {
+  display: flex;
+  align-items: center;
+}
+.account-tools { flex: none; gap: 4px; margin-right: auto }
+.account-tools .toggle { margin-right: 8px }
+.account-tools button { padding: 0 7px; font-size: 13px }
+.identity { min-width: 0 }
+.identity h3 { color: var(--text); font-size: 17px; line-height: 1.4 }
+.identity div { display: flex; align-items: baseline; gap: 10px; color: var(--dim); font-size: 13px }
+.login-label { flex: none }
+.identity small { display: block; margin-top: 4px; overflow-wrap: anywhere }
+.verified { color: var(--green) }
+.expired, .pending { color: var(--orange) }
+.facts {
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  gap: 10px;
+  margin: 20px 0 16px;
+}
+.facts > div > div { gap: 3px 12px; flex-wrap: wrap; margin-top: 3px; min-height: 24px }
+.facts time { font-size: 13px }
+.working { color: var(--accent); font-weight: 500 }
+.account-actions { border-top: 1px solid var(--stroke); padding-top: 13px; gap: 10px; justify-content: flex-end }
+.account-actions > button { font-size: 14px; padding-inline: 13px }
+@media (max-width: 1060px) {
+  .account { padding: 18px }
+  .account-actions > button { padding-inline: 10px }
+  .facts time { flex-basis: 100% }
+}
+@media (max-width: 944px) {
+  .accounts { grid-template-columns: 1fr }
+  .facts time { flex-basis: auto }
+}
+@media (max-width: 800px) {
+  .daily { grid-template-columns: 1fr auto; gap: 10px; padding: 15px 18px }
+  .daily time { text-align: right }
+  .progress, .metrics { grid-column: 1/-1 }
+  .metrics { justify-content: space-between; gap: 4px; font-size: 13px }
+}
+@media (max-width: 525px) {
+  .daily h1 { font-size: 16px }
+  .daily strong { font-size: 19px; margin-left: 4px }
+  .section-title { margin: 18px 0 10px }
+  .section-title h2 { font-size: 17px }
+  .accounts { gap: 12px }
+  .account { padding: 15px 17px }
+  .account-tools { grid-column: 1/-1; gap: 8px }
+  .account-tools button { min-width: 44px; font-size: 14px }
+  .account-tools .toggle { margin-right: 2px; height: 40px }
+  .identity h3 { font-size: 16px }
+  .identity div { gap: 2px 9px; font-size: 12px }
+  .facts { margin: 14px 0 12px; grid-template-columns: 1fr 1fr }
+  .facts time { flex-basis: 100%; font-size: 12px }
+  .account-actions { display: grid; grid-template-columns: 1fr 1fr; padding-top: 6px; gap: 6px 10px }
+}
+@media (max-width: 355px) {
+  .identity div { flex-wrap: wrap }
+  .daily time { font-size: 12px }
+}

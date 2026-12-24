@@ -1,5 +1,1 @@
-"""Built-in reference plugins.
-
-Real site integrations remain isolated packages and depend only on plugin_sdk.
-"""
-
+"""可信站点插件。下划线开头的辅助模块不参与发现。"""

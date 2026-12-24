@@ -1,0 +1,33 @@
+body:has(#workspace:not([hidden])) { overflow: hidden }
+#workspace {
+  height: calc(100dvh - var(--site-offset,0px));
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: var(--site-offset,0px) 0 0;
+}
+.login-bar {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 12px 18px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--stroke);
+}
+.session-title { min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap }
+.session-title b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#countdown { color: var(--dim); font-size: 12px; white-space: nowrap }
+#login-feedback, #choice { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+#login-feedback { grid-column: 1/-1; color: var(--orange); justify-content: center }
+#viewport { min-height: 0; flex: 1; overflow: auto; background: var(--canvas) }
+@media(max-width:820px) {
+  .login-bar { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 10px; gap: 8px }
+  .session-title { grid-row: 1; grid-column: 1/-1; flex-wrap: nowrap; justify-content: space-between }
+  .login-bar button { padding-inline: 7px; font-size: 13px }
+  #login-feedback { font-size: 13px; gap: 6px }
+}
+@media(max-height:500px) {
+  .login-bar { padding: 4px 10px; gap: 4px 8px; max-height: 48dvh; overflow: auto }
+}

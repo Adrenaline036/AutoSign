@@ -1,0 +1,196 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--canvas);
+  font: 14px/1.55 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  min-width: 300px;
+}
+:where(h1,h2,h3,p,ol,dl,dd) { margin: 0 }
+h1 { font-size: 25px; letter-spacing: -.5px }
+h2 { font-size: 19px }
+h3 { font-size: 16px }
+small, time, .hint { color: var(--dim); font-size: 13px }
+p, b, h2, h3, dd { overflow-wrap: anywhere }
+.row, .brand, .header-inner, nav, nav a, .themes, button {
+  display: flex;
+  align-items: center;
+}
+.row { justify-content: space-between; gap: 12px }
+button, a, input, select { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent }
+button, a, select, .toggle { cursor: pointer }
+a { text-decoration: none }
+button, select, input:not([type="checkbox"]) {
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  min-width: 0;
+}
+button {
+  flex: none;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  min-height: 37px;
+  font-weight: 500;
+  transition: background .14s, color .14s, border-color .14s;
+}
+button:not(:disabled):hover {
+  color: var(--accent);
+  background: var(--soft);
+  border-color: var(--focus);
+}
+button:disabled, input:disabled, select:disabled { opacity: .52; cursor: not-allowed }
+button.primary {
+  background: var(--primary);
+  color: white;
+  border-color: transparent;
+}
+button.primary:not(:disabled):hover { background: var(--hover); color: white; border-color: transparent }
+button.danger { background: #c3384d; color: white; border-color: transparent }
+button.danger:not(:disabled):hover { background: #b92940; color: white; border-color: transparent }
+button.plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--secondary);
+  padding: 0;
+}
+button.plain:hover:not(:disabled) { border-color: transparent }
+button.remove:hover:not(:disabled) { background: var(--blush); color: var(--red) }
+:focus-visible, .toggle input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px }
+input:not([type="checkbox"]), select { width: 100%; padding: 8px 10px; min-height: 40px }
+input::placeholder { color: var(--dim) }
+label:has(> select) { position: relative }
+label > select { appearance: none; text-overflow: ellipsis; padding-right: 34px; min-width: 0 }
+label:has(> select)::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  right: 14px;
+  bottom: 18px;
+  border-inline: 5px solid transparent;
+  border-top: 6px solid var(--secondary);
+}
+label:not(.toggle) { display: grid; gap: 6px; color: var(--secondary); font-size: 13px; min-width: 0 }
+input, select { color: var(--text); font-size: 14px }
+.toggle {
+  width: 36px;
+  height: 32px;
+  position: relative;
+  flex: none;
+  display: grid;
+  align-items: center;
+}
+.toggle input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: inherit }
+.toggle span { pointer-events: none; background: var(--toggle); padding: 3px; border-radius: 14px }
+.toggle span::after {
+  display: block;
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: white;
+  border-radius: 50%;
+  transition: transform .16s;
+}
+.toggle input:checked + span { background: var(--primary) }
+.toggle input:checked + span::after { transform: translateX(15px) }
+.toggle input:disabled + span { opacity: .6 }
+.wrap { width: min(1140px,92%); margin: auto }
+.site-header {
+  position: sticky;
+  z-index: 5;
+  top: var(--site-offset, 0);
+  background: var(--paper);
+  border-bottom: 1px solid var(--stroke);
+}
+.header-inner { height: 66px; justify-content: space-between }
+.brand { font-size: 22px; font-weight: 700; letter-spacing: -.65px }
+nav { height: 100%; gap: clamp(16px,3.3vw,54px) }
+nav a {
+  position: relative;
+  gap: 8px;
+  height: 100%;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+nav a:hover, nav a[aria-current] { color: var(--accent) }
+nav a[aria-current] { font-weight: 650 }
+nav a[aria-current]::after {
+  position: absolute;
+  content: "";
+  height: 2px;
+  bottom: -1px;
+  inset-inline: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--primary);
+}
+.themes {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--quiet);
+}
+.themes button {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+}
+.themes [aria-pressed="true"] {
+  background: var(--paper);
+  border-color: var(--stroke);
+  color: var(--text);
+  font-weight: 600;
+}
+main { padding: 26px 0 48px }
+.title { margin: 0 0 20px }
+.box { background: var(--paper); border-radius: 12px; border: 1px solid var(--stroke) }
+div.empty { display: grid; place-items: center; gap: 12px; padding: 56px 20px; text-align: center }
+div.empty p { color: var(--secondary) }
+.badge { display: inline-flex; font-size: 14px; font-weight: 600; color: var(--secondary) }
+.good { color: var(--green) }
+.attention { color: var(--orange) }
+.bad { color: var(--red) }
+.problem { color: var(--red); font-size: 14px }
+.problem:empty { display: none }
+#toast {
+  position: fixed;
+  z-index: 30;
+  bottom: max(25px,env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 19px;
+  width: max-content;
+  max-width: 88vw;
+  border-radius: 12px;
+  background: var(--text);
+  color: var(--paper);
+  pointer-events: none;
+}
+@media (max-width: 800px) {
+  .header-inner { flex-wrap: wrap; padding: 10px 0 0; height: auto }
+  .brand { font-size: 20px; gap: 8px }
+  .themes { margin-left: auto }
+  .themes button { padding: 0 9px; min-height: 34px }
+  nav { order: 3; width: 100%; justify-content: space-between; height: 50px; gap: 6px }
+  nav a { font-size: 14px; gap: 5px }
+  main { padding-top: 16px }
+  h1 { font-size: 21px }
+  h2 { font-size: 17px }
+  input:not([type="checkbox"]), select { font-size: 16px }
+  button { min-height: 40px }
+}
+@media (max-width: 360px) {
+  .themes button { padding: 0 6px; font-size: 12px }
+  .brand { font-size: 18px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::after { transition: none !important }
+}
